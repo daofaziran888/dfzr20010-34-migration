@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
+from app.services.protest import ProtestService
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -94,5 +95,13 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    if isinstance(service, ProtestService):
+        # 仲裁请求可携带到达时才补充的字段和幂等请求号
+        entry, message = service.run_action(
+            entry_id, payload.action.strip(),
+            request_id=payload.request_id,
+            values=payload.values or None,
+        )
+    else:
+        entry, message = service.run_action(entry_id, payload.action.strip())
     return ActionResult(ok=entry is not None, message=message, entry=entry)

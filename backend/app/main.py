@@ -10,11 +10,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.dispatch_feature import router as feature_router
 from app.intake import router as intake_router
+from app.protest_migration import _adopt_at_startup
+from app.protest_migration import router as migration_router
 from app.config import settings
 from app.routers import ROUTERS
 from app.store import store
 
 app = FastAPI(title="体育赛事编排调度服务", version="1.0.0")
+
+# 启动即按批次继续导入旧结构申诉记录：逐案幂等，中断后重启不会重复冻结。
+_adopt_at_startup()
 
 app.add_middleware(
     CORSMiddleware,
@@ -40,5 +45,6 @@ def overview() -> dict[str, object]:
 # 否则固定路径会被动态路径抢先匹配。
 app.include_router(feature_router)
 app.include_router(intake_router)
+app.include_router(migration_router)
 for module in ROUTERS:
     app.include_router(module.router)

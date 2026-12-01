@@ -3,8 +3,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from app import protest_cases as cases
 from app.services.base import BaseModuleService
 from app.store import store
+
+
+def is_released(entry: dict[str, Any]) -> bool:
+    """场次已由编排重新发布/恢复，且不再处于申诉冻结提示。"""
+    return (
+        entry.get("status") == "已确认"
+        and not entry.get("abnormal")
+        and "仲裁冻结" not in str(entry.get("备注说明") or "")
+    )
 
 
 class MatchSlotService(BaseModuleService):
@@ -46,6 +56,22 @@ class MatchSlotService(BaseModuleService):
 
     def _cross_action_validate(self, entry_id: int, action: str, entry: dict[str, Any]) -> str | None:
         if action == "发布赛程":
+            # 0. 迁移仲裁施加的场次冻结：未解除前不允许再发布该场次
+            with store.case_read() as db:
+                cases.ensure_schema(db)
+                freezes = cases.freezes_for_slot(
+                    db, entry_id, (entry.get("所属赛项") or "").strip()
+                )
+                pending = [
+                    link for link in cases.rearrangement_for_slot(db, entry_id)
+                    if link["status"] == "待重排"
+                ]
+            if freezes and not pending and not is_released(entry):
+                case_nos = "、".join(sorted({f["case_no"] for f in freezes}))
+                return (
+                    f"场次 {entry_id} 受申诉案件 {case_nos} 仲裁冻结，"
+                    "需先完成重排或解除冻结"
+                )
             # 1. Check sport_event confirmed
             event_name = (entry.get("所属赛项") or "").strip()
             if event_name:
@@ -94,6 +120,7 @@ class MatchSlotService(BaseModuleService):
     def _cross_action_post(self, entry_id: int, action: str, entry: dict[str, Any],
                            old_status: str) -> None:
         if action == "发布赛程":
+            self._settle_rearrangement(entry_id, entry, old_status)
             # Trigger timeline snapshot update
             timeline_nodes = list(store.rows("timeline"))
             event_name = (entry.get("所属赛项") or "").strip()
@@ -102,6 +129,20 @@ class MatchSlotService(BaseModuleService):
                     if node.get("status") == "草稿":
                         node["status"] = "待确认"
                         node["pending"] = True
+
+    def _settle_rearrangement(
+        self, entry_id: int, entry: dict[str, Any], old_status: str
+    ) -> None:
+        """场次再发布后，把可重排关联标记为已办，并记录一次尝试。"""
+        with store.case_read() as db:
+            cases.ensure_schema(db)
+            links = cases.rearrangement_for_slot(db, entry_id)
+            if not links:
+                return
+            for link in links:
+                if link["status"] == "待重排":
+                    cases.note_rearrangement_attempt(db, link["case_no"], entry_id)
+                    cases.mark_rearrangement(db, link["case_no"], entry_id, "已重排")
 
     @staticmethod
     def _validate_time_format(time_str: str) -> bool:

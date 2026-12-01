@@ -68,6 +68,27 @@ class Store:
         ).fetchone()
         return json.loads(row[0]) if row else []
 
+    @contextmanager
+    def case_edit(self):
+        """申诉案件表的写事务：与活跃 JSON 事务共享连接，保证镜像原子提交。"""
+        active = self.active.get()
+        if active:
+            yield active[0]
+        else:
+            with closing(self.connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                yield db
+
+    @contextmanager
+    def case_read(self):
+        """申诉案件表的读取连接：活跃事务内复用，否则独立只读。"""
+        active = self.active.get()
+        if active:
+            yield active[0]
+        else:
+            with closing(self.connect()) as db:
+                yield db
+
     def module_names(self):
         return sorted(SEED_ROWS)
 

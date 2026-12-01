@@ -327,6 +327,10 @@ class ProtestInput(Intake):
         alias='备注说明',
         default=None,
     )
+    field_9: str | None = Field(
+        alias='赛区',
+        default=None,
+    )
 
 
 class AwardInput(Intake):
